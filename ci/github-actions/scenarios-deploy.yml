@@ -1,0 +1,40 @@
+name: Deploy Statuser Scenarios
+
+on:
+  push:
+    branches: [main]
+    paths: ['checks/**', 'statuser.json']
+
+jobs:
+  scenarios:
+    runs-on: ubuntu-latest
+    env:
+      STATUSER_API_KEY: ${{ secrets.STATUSER_API_KEY }}
+      SHOP_LOGIN: ${{ secrets.SHOP_LOGIN }}
+      SHOP_PASSWORD: ${{ secrets.SHOP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run scenario checks from statuser.json
+        run: |
+          node -e '
+            const fs = require("fs");
+            const { execFileSync } = require("child_process");
+            const cfg = JSON.parse(fs.readFileSync("statuser.json", "utf8"));
+            for (const s of cfg.scenarios || []) {
+              const args = ["-y", "@statuser/cli", "scenarios", "test", s.file];
+              if (s.location) args.push("--location", s.location);
+              if (s.timeout) args.push("--timeout", String(s.timeout));
+              for (const [k, v] of Object.entries(s.env || {})) {
+                args.push("--env", `${k}=${v}`);
+              }
+              execFileSync("npx", args, { stdio: "inherit" });
+            }
+          '
+
+      - name: Deploy scenarios as code
+        run: npx -y @statuser/cli scenarios deploy

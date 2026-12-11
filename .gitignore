@@ -1,0 +1,8 @@
+.DS_Store
+*.env
+*.tmp
+*.log
+*.sql.gz
+*.bak
+paused.json
+maintenance.json

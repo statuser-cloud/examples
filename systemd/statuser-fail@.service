@@ -1,0 +1,9 @@
+[Unit]
+Description=Send Statuser Heartbeat fail signal when %i fails
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/statuser/backup.env
+ExecStart=/opt/scripts/statuser-fail.sh

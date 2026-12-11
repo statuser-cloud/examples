@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check bash syntax and executable permissions
+        run: |
+          while IFS= read -r -d '' file; do
+            test -x "$file" || { echo "Missing +x bit on $file" >&2; exit 1; }
+            bash -n "$file"
+          done < <(find . -name '*.sh' -type f -print0)
+
+      - name: Run ShellCheck
+        uses: ludeeus/action-shellcheck@v2
+        with:
+          scandir: .
+
+      - name: Validate YAML files
+        run: |
+          python3 -c '
+          import glob, yaml
+          for path in sorted(glob.glob("**/*.yml", recursive=True) + glob.glob(".github/**/*.yml", recursive=True)):
+              with open(path, "r", encoding="utf-8") as fh:
+                  yaml.safe_load(fh)
+              print("OK:", path)
+          '
+
+      - name: Validate PowerShell syntax
+        run: |
+          pwsh -NoLogo -NoProfile -Command '
+            $ErrorActionPreference = "Stop"
+            $tokens = $null; $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path "backups/mssql/backup-mssql.ps1"),
+              [ref]$tokens, [ref]$errors
+            ) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_.ToString() }
+              exit 1
+            }
+            Write-Output "PowerShell syntax OK"
+          '
+
+      - name: Verify systemd units
+        run: |
+          python3 -c '
+          import configparser, glob
+          for path in sorted(glob.glob("systemd/*.service") + glob.glob("systemd/*.timer")):
+              with open(path, "r", encoding="utf-8") as fh:
+                  raw = fh.read()
+              assert "${" not in raw, f"Avoid raw shell parameter expansion in systemd unit: {path}"
+              cp = configparser.ConfigParser(interpolation=None)
+              cp.read_string(raw)
+              assert cp.has_section("Unit"), f"Missing [Unit] in {path}"
+              print("Unit parse OK:", path)
+          '
+
+      - name: Smoke-test wrapper and fail handler against mock HTTP server
+        run: |
+          python3 - <<'PY'
+          import http.server, os, subprocess, threading
+
+          hits = []
+          class Handler(http.server.BaseHTTPRequestHandler):
+              def do_POST(self):
+                  hits.append(self.path)
+                  self.send_response(200)
+                  self.end_headers()
+              def log_message(self, *args):
+                  pass
+
+          srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+          t = threading.Thread(target=srv.serve_forever, daemon=True)
+          t.start()
+          base = f"http://127.0.0.1:{srv.server_port}/test-token"
+          env = dict(os.environ, STATUSER_HEARTBEAT_URL=base)
+
+          r1 = subprocess.run(["./cron/heartbeat-wrapper.sh", "--", "true"], env=env)
+          assert r1.returncode == 0
+          r2 = subprocess.run(["./cron/heartbeat-wrapper.sh", "--", "false"], env=env)
+          assert r2.returncode == 1
+          r3 = subprocess.run(["./systemd/statuser-fail.sh"], env=env)
+          assert r3.returncode == 0
+          srv.shutdown()
+
+          assert hits == ["/test-token", "/test-token/fail", "/test-token/fail"], f"Unexpected hits: {hits}"
+          print("Runtime smoke test OK:", hits)
+          PY

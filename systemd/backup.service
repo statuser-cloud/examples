@@ -1,0 +1,15 @@
+[Unit]
+Description=Nightly PostgreSQL backup with Statuser heartbeat
+After=network-online.target postgresql.service
+Wants=network-online.target
+OnFailure=statuser-fail@%n.service
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+EnvironmentFile=/etc/statuser/backup.env
+ExecStart=/opt/scripts/backup-postgres.sh
+TimeoutStartSec=2h
+PrivateTmp=true
+NoNewPrivileges=true

@@ -1,0 +1,19 @@
+# Uses a time-bounded maintenance window (--for 30m) instead of an open-ended
+# pause so alerts automatically resume even if the runner disappears or times out.
+deploy:
+  image: node:22
+  resource_group: statuser-deploy
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  variables:
+    STATUSER_PROJECT: '100000'
+  before_script:
+    - npx -y @statuser/cli maintenance-windows start --all-servers --project "$STATUSER_PROJECT" --title "Deploy $CI_COMMIT_SHORT_SHA" --for 30m --json > maintenance.json
+  script:
+    - ./deploy.sh
+  after_script:
+    - |
+      if [ -s maintenance.json ]; then
+        WINDOW_ID="$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync("maintenance.json", "utf8")).id))')"
+        npx -y @statuser/cli maintenance-windows end "$WINDOW_ID"
+      fi
